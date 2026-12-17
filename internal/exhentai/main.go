@@ -118,6 +118,11 @@ func (s *clientSlot) prepareNewClient() (*client, error) {
 		return nil, fmt.Errorf("slot %d add addr failed: %w", s.id, err)
 	}
 
+	// 新地址首次出包可能因邻居表未建立而丢包：先 ping 一下网关预热邻居表。
+	if err := s.ipManager.WarmupRetry(ip, 2); err != nil {
+		log.Printf("[Slot %d] warmup %s failed (will retry on demand): %v", s.id, ip, err)
+	}
+
 	targetIP := tools.Or(os.Getenv("EX_TARGET_IP"), "exhentai.org:443")
 
 	c := &client{
@@ -181,8 +186,17 @@ func (s *clientSlot) execute(method, url string, header http.Header, body io.Rea
 	// 4. 发起请求
 	resp, err := current.Fetch(method, url, header, body)
 	if err != nil {
-		atomic.AddInt64(&s.usageCounter, 10) // add 10 to pass a non-work ip quickly
-		return resp, err
+		// bad ip: 先用该源地址 ping 一下网关，再重试一次（仅无 body 的请求可安全重放）
+		if body == nil || body == http.NoBody {
+			if warmErr := s.ipManager.Warmup(*current.Addr); warmErr != nil {
+				log.Printf("[Slot %d] warmup %s before retry failed: %v", s.id, current.Addr, warmErr)
+			}
+			resp, err = current.Fetch(method, url, header, body)
+		}
+		if err != nil {
+			atomic.AddInt64(&s.usageCounter, 10) // add 10 to pass a non-work ip quickly
+			return resp, err
+		}
 	}
 
 	resp.Header.Add("X-SERVED-BY", current.Addr.String())
@@ -343,6 +357,9 @@ func (r *IPRotator) FetchWithRetry(method, url string, header http.Header, body 
 
 	if err != nil && r.backupClient != nil {
 		resp, err = r.backupClient.Fetch(method, url, header, body)
+		if err != nil {
+			return resp, err
+		}
 		resp.Header.Add("X-Retry-Count", strconv.Itoa(-1))
 		return resp, err
 	}
