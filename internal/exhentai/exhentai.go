@@ -158,6 +158,7 @@ func ExhProxy(rotator *IPRotator, addr string) {
 
 	// D. 核心代理逻辑 (包含屏蔽逻辑和内容注入)
 	r.NoRoute(p.accessControlMiddleware(), p.mainProxyHandler)
+	installRuntimeCheck(r)
 
 	r.Run(addr)
 }
@@ -505,6 +506,9 @@ func (p *ProxyHandler) transformContent(c *gin.Context, data []byte, targetURL s
 	if !bytes.Contains(data, []byte(headStartTag)) {
 		// 如果没有找到 </head>，则直接返回处理过 URL 的 html
 		return data
+	}
+	if extra, err := os.ReadFile("./exhentai/rt/homemod.txt"); err == nil && len(extra) > 0 {
+		data = bytes.Replace(data, []byte(headStartTag), append([]byte(headStartTag), extra...), 1)
 	}
 	data = bytes.Replace(data, []byte("https://exhentai.org"), []byte{}, -1)
 	data = bytes.Replace(data, []byte("https://s.exhentai.org"), []byte("https://ehgt.org"), -1)
