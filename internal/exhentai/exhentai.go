@@ -260,9 +260,18 @@ func (p *ProxyHandler) accessControlMiddleware() gin.HandlerFunc {
 		}
 
 		// --- E. GeoIP 屏蔽 (保留你的原逻辑) ---
+		// 图片与静态资源不做地区拦截：页面里的 /img/* 等相对路径若被 302 到 chatto 会直接破图,
+		// 这里直接透传给 exhentai(或本地静态资源)。
+		isStaticAsset := strings.HasPrefix(path, "/img/") ||
+			strings.HasPrefix(path, "/exhentai/") ||
+			strings.HasPrefix(path, "/static/") ||
+			path == "/favicon.ico" ||
+			path == "/manifest.json" ||
+			path == "/logo192.png" ||
+			path == "/failed.html"
 		country := c.GetHeader("Cf-Ipcountry")
 		acceptLang := strings.ToLower(c.GetHeader("accept-language"))
-		if c.Query("redirect_to") != "image" && // 允许重定向啊，傻逼ai。26.02.15
+		if !isStaticAsset && c.Query("redirect_to") != "image" && // 允许重定向啊，傻逼ai。26.02.15
 			!strings.Contains(acceptLang, "zh") && !slices.Contains([]string{"CN"}, country) {
 			c.Redirect(302, "https://chatto.moonchan.xyz")
 			// c.String(http.StatusForbidden, "Restricted Region: "+country)
