@@ -621,8 +621,8 @@
       async function execWaterfall2() {
         // 获取当前 URL 的路径
         const currentPath = window.location.pathname;
-        // 定义新的连接
-        const newUrl = "/?host=page.moonchan.xyz#" + currentPath;
+        // 瀑布流页面已内置在 api-pack 中（/exhentai/waterfall.html），不再经代理引用 page.moonchan.xyz
+        const newUrl = "/exhentai/waterfall.html#" + currentPath;
         // 跳转到新的连接
         window.location.href = newUrl;
       }

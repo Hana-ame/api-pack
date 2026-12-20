@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#000000">
+<title>S路径处理 - 瀑布流游览</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#111;color:#eee;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+#app{width:100%;max-width:none;margin:0 auto;padding:16px}
+#curPath{font-size:18px;font-weight:600;margin:0 0 12px;word-break:break-all}
+.width-bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.width-btn{padding:10px 22px;background:#3b82f6;color:#fff;border:none;border-radius:4px;font-size:14px;font-weight:700;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.4);transition:background .2s}
+.width-btn:hover{background:#2563eb}
+.width-btn.active{background:#1d4ed8;box-shadow:0 0 0 2px rgba(96,165,250,.45)}
+.page{margin-bottom:4px}
+.image-container{width:100%}
+.image-container img{display:block;width:100%;height:auto}
+.loading-controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 0}
+.reload-btn{padding:12px 24px;background:#3b82f6;color:#fff;border:none;border-radius:4px;font-size:15px;font-weight:700;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.4);transition:background .2s}
+.reload-btn:hover{background:#2563eb}
+.source-link{color:#93c5fd;font-size:12px;word-break:break-all;text-decoration:none}
+.source-link:hover{text-decoration:underline;color:#bfdbfe}
+.status{color:#9ca3af;font-size:12px}
+.fetch-status{padding:12px 0;color:#9ca3af;font-size:13px}
+</style>
+</head>
+<body>
+<div id="app">
+  <h1 id="curPath">当前路径: </h1>
+  <div class="width-bar" id="widthBar"></div>
+  <div id="pages"></div>
+</div>
+<script>
+(function(){
+  "use strict";
+
+  var origin = window.location.origin;
+  var appEl = document.getElementById("app");
+  var curPathEl = document.getElementById("curPath");
+  var widthBar = document.getElementById("widthBar");
+  var pagesEl = document.getElementById("pages");
+
+  // ===== 宽度切换（与原页面一致）=====
+  var WIDTHS = [
+    {label:"auto", value:"max-w-auto", css:"none"},
+    {label:"xs", value:"max-w-xs", css:"320px"},
+    {label:"sm", value:"max-w-sm", css:"384px"},
+    {label:"md", value:"max-w-md", css:"448px"},
+    {label:"lg", value:"max-w-lg", css:"512px"},
+    {label:"xl", value:"max-w-xl", css:"576px"},
+    {label:"2xl", value:"max-w-2xl", css:"672px"},
+    {label:"3xl", value:"max-w-3xl", css:"768px"},
+    {label:"4xl", value:"max-w-4xl", css:"896px"},
+    {label:"5xl", value:"max-w-5xl", css:"1024px"},
+    {label:"6xl", value:"max-w-6xl", css:"1152px"},
+    {label:"7xl", value:"max-w-7xl", css:"1280px"}
+  ];
+  var widthBtns = [];
+  WIDTHS.forEach(function(w){
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "width-btn";
+    btn.textContent = w.label;
+    btn.dataset.value = w.value;
+    btn.addEventListener("click", function(){
+      appEl.style.maxWidth = w.css === "none" ? "none" : w.css;
+      widthBtns.forEach(function(b){ b.classList.toggle("active", b === btn); });
+    });
+    widthBtns.push(btn);
+    widthBar.appendChild(btn);
+  });
+
+  // ===== 路径解析 =====
+  function getHashPath(){
+    var h = window.location.hash || "";
+    if (h.charAt(0) === "#") h = h.slice(1);
+    if (!h) return "";
+    try {
+      if (/^https?:\/\//i.test(h)) {
+        var u = new URL(h);
+        return u.pathname + u.search;
+      }
+    } catch (e) {}
+    if (h.charAt(0) !== "/") h = "/" + h;
+    return h;
+  }
+
+  function pathOnly(p){
+    var i = p.indexOf("?");
+    return i >= 0 ? p.slice(0, i) : p;
+  }
+
+  // 将 exhentai/e-hentai 绝对地址收敛到当前同源代理；相对地址也补全为同源地址
+  function toSameOriginUrl(raw){
+    if (!raw) return "";
+    raw = raw.trim();
+    if (!raw) return "";
+    try {
+      var u = new URL(raw, origin + "/");
+      if (/(^|\.)exhentai\.org$|(^|\.)e-hentai\.org$/i.test(u.hostname)) {
+        return origin + u.pathname + u.search;
+      }
+      return u.href;
+    } catch (e) {
+      return raw;
+    }
+  }
+
+  // ===== 解析单页 HTML（等价于原 S 路径处理页面）=====
+  function parsePage(html, basePath){
+    var doc = new DOMParser().parseFromString(html, "text/html");
+
+    var imgEl = doc.getElementById("img");
+    var imgRaw = imgEl ? (imgEl.getAttribute("src") || "") : "";
+    var imgSrc = toSameOriginUrl(imgRaw);
+
+    // 从 #loadfail 的 onclick="nl('...')" 提取 nl 参数，用于重新加载
+    var reloadPath = null;
+    var loadfail = doc.getElementById("loadfail");
+    if (loadfail) {
+      var onclick = loadfail.getAttribute("onclick") || "";
+      var re = /nl\(['"]([^'\\]*(?:\\.[^'\\]*)*)['"]\)/g;
+      var m = re.exec(onclick);
+      if (m && m[1] != null) {
+        try {
+          var u = new URL(basePath, origin);
+          u.searchParams.append("nl", m[1]);
+          reloadPath = u.pathname + u.search;
+        } catch (e) {}
+      }
+    }
+
+    // 下一页链接的 pathname（与原逻辑一致忽略 query）
+    var nextPath = null;
+    var nextEl = doc.getElementById("next");
+    if (nextEl) {
+      var nextRaw = nextEl.getAttribute("href") || "";
+      if (nextRaw && nextRaw.charAt(0) !== "#" && !/^javascript:/i.test(nextRaw)) {
+        try {
+          var nu = new URL(nextRaw, origin + basePath);
+          nextPath = nu.pathname;
+        } catch (e) {
+          nextPath = null;
+        }
+      }
+    }
+
+    return {imgSrc: imgSrc, reloadPath: reloadPath, nextPath: nextPath};
+  }
+
+  // ===== 页面状态 =====
+  var generation = 0;
+  var cleanups = [];
+  var visited = Object.create(null);
+
+  function resetPages(){
+    generation++;
+    cleanups.forEach(function(fn){ try { fn(); } catch (e) {} });
+    cleanups = [];
+    pagesEl.innerHTML = "";
+    visited = Object.create(null);
+  }
+
+  function mountPage(wrapper, path, showNext){
+    var myGen = generation;
+    var listEl = wrapper.parentNode;
+    var state = {disposed: false, loaded: false, timer: null, retryTimer: null};
+
+    function dispose(){
+      state.disposed = true;
+      if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+      if (state.retryTimer) { clearTimeout(state.retryTimer); state.retryTimer = null; }
+    }
+    cleanups.push(dispose);
+
+    function alive(){ return !state.disposed && myGen === generation; }
+
+    async function load(){
+      if (!alive()) return;
+      var resp;
+      try {
+        resp = await fetch(origin + path, {method: "GET"});
+        if (!resp.ok) throw new Error("请求失败");
+      } catch (err) {
+        if (!alive()) return;
+        // 与原实现一致：请求失败时自动重试
+        if (!wrapper.querySelector(".fetch-status")) {
+          var fs = document.createElement("div");
+          fs.className = "fetch-status";
+          fs.textContent = "请求失败，重试中...";
+          wrapper.appendChild(fs);
+        }
+        state.retryTimer = setTimeout(function(){ load(); }, 800);
+        return;
+      }
+      if (!alive()) return;
+      var html;
+      try {
+        html = await resp.text();
+      } catch (err) {
+        if (!alive()) return;
+        state.retryTimer = setTimeout(function(){ load(); }, 800);
+        return;
+      }
+      if (!alive()) return;
+
+      var oldStatus = wrapper.querySelector(".fetch-status");
+      if (oldStatus) oldStatus.remove();
+
+      var data = parsePage(html, path);
+      renderPage(wrapper, path, data, state);
+
+      // 自动挂载下一页，实现连续下拉式瀑布流
+      if (showNext && data.nextPath && data.nextPath !== pathOnly(path) && !visited[data.nextPath]) {
+        visited[data.nextPath] = true;
+        var nextWrapper = document.createElement("div");
+        nextWrapper.className = "page";
+        if (listEl && listEl.parentNode) {
+          listEl.appendChild(nextWrapper);
+          mountPage(nextWrapper, data.nextPath, true);
+        }
+      }
+    }
+
+    load();
+  }
+
+  function renderPage(wrapper, path, data, state){
+    if (!data.imgSrc) return;
+
+    var container = document.createElement("div");
+    container.className = "image-container";
+
+    var img = document.createElement("img");
+    img.alt = "加载失败，请点击重新加载并等待至多10秒";
+    img.decoding = "async";
+
+    var controls = document.createElement("div");
+    controls.className = "loading-controls";
+
+    var reloadBtn = document.createElement("button");
+    reloadBtn.type = "button";
+    reloadBtn.className = "reload-btn";
+    reloadBtn.textContent = "重新加载";
+
+    var link = document.createElement("a");
+    link.className = "source-link";
+    link.href = origin + path;
+    link.textContent = origin + path;
+
+    var status = document.createElement("span");
+    status.className = "status";
+
+    controls.appendChild(reloadBtn);
+    controls.appendChild(link);
+    controls.appendChild(status);
+
+    img.addEventListener("load", function(){
+      if (state.disposed) return;
+      state.loaded = true;
+      if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+      controls.style.display = "none";
+    });
+    img.addEventListener("error", function(){
+      if (state.disposed) return;
+      status.textContent = "图片加载失败";
+    });
+
+    // 点击重新加载：用当前路径 + nl token 重新请求并替换本页（不再展开下一页）
+    reloadBtn.addEventListener("click", function(){
+      if (state.disposed) return;
+      var target = data.reloadPath || path;
+      wrapper.innerHTML = "";
+      mountPage(wrapper, target, false);
+    });
+
+    container.appendChild(img);
+    container.appendChild(controls);
+    wrapper.appendChild(container);
+
+    state.timer = setTimeout(function(){
+      if (!state.loaded && !state.disposed) status.textContent = "加载超时";
+    }, 10000);
+
+    img.src = data.imgSrc;
+  }
+
+  // ===== 入口 =====
+  function startFromHash(){
+    resetPages();
+    var path = getHashPath();
+    curPathEl.textContent = "当前路径: " + (path || "");
+    if (!path) return;
+    visited[pathOnly(path)] = true;
+    var first = document.createElement("div");
+    first.className = "page";
+    pagesEl.appendChild(first);
+    mountPage(first, path, true);
+  }
+
+  window.addEventListener("hashchange", startFromHash);
+  startFromHash();
+})();
+</script>
+</body>
+</html>

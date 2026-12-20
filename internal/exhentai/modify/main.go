@@ -1,6 +1,7 @@
 package modify
 
 import (
+	"crypto/tls"
 	"net/http"
 	"time"
 
@@ -12,10 +13,16 @@ var defaultClient = &myfetch.Client{
 	Client: &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
+			ForceAttemptHTTP2: true,
+			TLSClientConfig: &tls.Config{
+				ClientSessionCache: tls.NewLRUClientSessionCache(64),
+			},
 			MaxIdleConns:        100,
-			MaxIdleConnsPerHost: 100, // + 关键：补上这行！否则默认只有 2，并发一高立刻导致大量 Wait
-			IdleConnTimeout:     10 * time.Second,
+			MaxIdleConnsPerHost: 100,
+			IdleConnTimeout:     90 * time.Second,
 			TLSHandshakeTimeout: 10 * time.Second,
+			ReadBufferSize:      32 * 1024,
+			WriteBufferSize:     32 * 1024,
 		},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse

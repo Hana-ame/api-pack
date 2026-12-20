@@ -30,14 +30,14 @@ func CORSMiddleware() gin.HandlerFunc {
 		c.Header("Access-Control-Allow-Origin", tools.Or(c.Request.Header.Get("Origin"), "*")) // 或者指定特定的源
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH, HEAD")
 		// c.Header("Access-Control-Allow-Headers", strings.Join(headers, ", "))
-		c.Header("Access-Control-Allow-Headers", c.GetHeader("access-control-request-headers"))
+		c.Header("Access-Control-Allow-Headers", c.GetHeader("Access-Control-Request-Headers"))
 		c.Header("Access-Control-Allow-Credentials", "true") // 允许cookie传递
 
 		c.Header("Access-Control-Expose-Headers", "*") // 放这里可以吗？
 
 		// 必须override掉; 要在 c.Next() 之前设——代理 handler 流式写回时
 		// 响应头在 Next 内就发出去了, 之后再 Set 来不及(该头曾因此丢失)。
-		c.Header("cross-origin-resource-policy", "cross-origin")
+		c.Header("Cross-Origin-Resource-Policy", "cross-origin")
 
 		// 处理预检请求
 		if c.Request.Method == http.MethodOptions {
