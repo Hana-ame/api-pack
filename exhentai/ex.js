@@ -682,10 +682,21 @@
       document.body.appendChild(script);
     };
 
-    // inline-chat
+    // inline-chat：延迟到 window load 后空闲时再加载，避免外域抖动阻塞页面 load 与 SW 注册
     if (localStorage.getItem("chat") !== "false") {
-      loadScript("https://inline-chat.moonchan.xyz/loader.js");
-      console.log("GM Polyfill loaded via localStorage.");
+      const loadChat = () => loadScript("https://inline-chat.moonchan.xyz/loader.js");
+      const scheduleChat = () => {
+        if (typeof requestIdleCallback === "function") {
+          requestIdleCallback(loadChat, { timeout: 2000 });
+        } else {
+          setTimeout(loadChat, 1000);
+        }
+      };
+      if (document.readyState === "complete") {
+        scheduleChat();
+      } else {
+        window.addEventListener("load", scheduleChat, { once: true });
+      }
     }
 
     // ehsyringe
