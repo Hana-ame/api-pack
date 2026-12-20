@@ -61,6 +61,9 @@ button:disabled{opacity:.6;cursor:not-allowed}
 .err{color:#cf222e}
 .ok{color:#1a7f37}
 .hint{font-size:12px;color:#57606a;margin-top:4px}
+.login-line{margin-top:18px;font-size:14px;color:#57606a;text-align:center}
+.login-line a{color:#1f6feb;text-decoration:none}
+.login-line a:hover{text-decoration:underline}
 </style>
 </head>
 <body>
@@ -79,6 +82,7 @@ button:disabled{opacity:.6;cursor:not-allowed}
 <button id="btn" type="submit">注册</button>
 </form>
 <div id="msg"></div>
+<p class="login-line">已有账号？<a href="https://chatto.moonchan.xyz/login" target="_blank" rel="noopener">点击直接登录</a></p>
 <script>
 const f=document.getElementById('f'),btn=document.getElementById('btn'),msg=document.getElementById('msg');
 f.addEventListener('submit',async e=>{
