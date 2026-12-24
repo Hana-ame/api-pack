@@ -1,15 +1,16 @@
 /// <reference lib="webworker" />
 /** @type {ServiceWorkerGlobalScope} */
 
-const VERSION = 'V16-26.10.13';
+const VERSION = 'V17-26.12.24';
 const CACHE_NAME = `site-assets-${VERSION}`;
 
-// ==================== 自定义错误页面 ====================
-// 回档到 V13 的简洁逻辑：
+// ==================== 自定义错误 / 导流页面 ====================
+// 统一使用 OFFLINE_HTML_CONTENT 作为离线/异常/域名过期导流页：
 //   - 导航请求网络优先，15s 超时
-//   - 失败/超时 → 展示离线页（一次性，不设粘性标记）
-//   - 域名过期（日期规则）→ 直接展示离线页
-//   - 「重新检查」按钮真的清缓存 + 反注册 SW + 重新加载
+//   - 非 200 / 301 / 302 / 超时 / 断网 → 展示该页（一次性，不设过期 flag）
+//   - 仅对根路径 '/' 的 200 HTML 校验是否包含 '/sw.js'；
+//     若不包含，判定域名已过期/被停放，持久化过期 flag 并展示该页
+//   - 已标记过期 flag 后，所有导航直接展示该页；点「重新检查」清缓存(含 flag)+反注册 SW
 const OFFLINE_HTML_CONTENT = `
 <!DOCTYPE html>
 <html lang="zh">
@@ -27,7 +28,8 @@ const OFFLINE_HTML_CONTENT = `
 <body>
     <div style="background: white; padding: 30px; border-radius: 8px; max-width: 500px; margin: 50px auto;">
         <h1>網噶了</h1>
-        <p>网络请求失败或超时，可能是临时故障。</p>
+        <p>网络请求失败、超时，或当前域名已过期失效，请通过以下发布页获取最新地址：</p>
+        <a href="https://reminder.4545810.xyz">https://reminder.4545810.xyz</a>
         <a href="https://reminder.810114.xyz">https://reminder.810114.xyz</a>
         <button id="recheck" onclick="cleanAndReload()">重新检查</button>
         <p id="status" style="color:#888;font-size:12px;margin-top:10px;"></p>
@@ -59,11 +61,31 @@ const OFFLINE_HTML_CONTENT = `
 
 // ==================== 配置区域 ====================
 
-// 1. 域名过期拦截配置（过期后直接拦截，不再提示）
-const EXPIRE_CONFIG = {
-  targetDate: '2026-05-31T23:59:59+08:00', // 过期时间点
-  domainSuffix: 'nmbyd3.top'               // 匹配此域名及所有子域名
-};
+// 1. 域名过期检测配置（仅检测根路径 '/' 是否包含 '/sw.js'，不含则标记 flag）
+const SW_CONTENT_MARKER = '/sw.js';
+const EXPIRED_FLAG_KEY = '/__sw_domain_expired__';
+let domainExpiredMem = null;
+
+async function isDomainExpiredFlagSet() {
+  if (domainExpiredMem !== null) return domainExpiredMem;
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    domainExpiredMem = Boolean(await cache.match(EXPIRED_FLAG_KEY));
+  } catch (e) {
+    domainExpiredMem = false;
+  }
+  return domainExpiredMem;
+}
+
+async function setDomainExpiredFlag() {
+  domainExpiredMem = true;
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.put(EXPIRED_FLAG_KEY, new Response('1'));
+  } catch (e) {
+    // 静默失败，内存态仍生效
+  }
+}
 
 // 2. 图片超时代理配置
 const IMAGE_PROXY_CONFIG = {
@@ -126,18 +148,8 @@ self.addEventListener('fetch', (event) => {
       activeControllers.clear();
     }
 
-    // 判定过期 → 直接弹「網噶了」页面，不等网络
-    const isTargetDomain = hostname === EXPIRE_CONFIG.domainSuffix || hostname.endsWith(`.${EXPIRE_CONFIG.domainSuffix}`);
-    const isExpired = Date.now() > new Date(EXPIRE_CONFIG.targetDate).getTime();
-
-    if (isTargetDomain && isExpired) {
-      console.warn(`[SW] 域名 ${hostname} 已过期，直接展示备用导航页`);
-      event.respondWith(createOfflineResponse());
-      return;
-    }
-
-    // 普通导航请求：网络优先，不设粘性标记
-    event.respondWith(handleNavigation(req));
+    // 导航请求：若已标记过期直接返回统一拦截页；否则网络优先（仅对 '/' 校验 /sw.js 并标 flag）
+    event.respondWith(handleNavigation(req, url));
     return;
   }
 
@@ -164,7 +176,12 @@ self.addEventListener('fetch', (event) => {
  * - 失败只弹离线页一次，下次导航重新尝试
  * - 不会因为单次失败就永久屏蔽网络
  */
-async function handleNavigation(req) {
+async function handleNavigation(req, url) {
+  if (await isDomainExpiredFlagSet()) {
+    console.warn(`[SW] 域名 ${url.hostname} 已标记过期，直接展示统一拦截页`);
+    return createOfflineResponse();
+  }
+
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);
 
@@ -178,6 +195,20 @@ async function handleNavigation(req) {
       console.warn(`[SW] 主页面响应异常 (${response.status})，展示备用导航页`);
       return createOfflineResponse();
     }
+
+    // 仅对根路径 '/' 的 200 HTML 校验是否包含 '/sw.js'，避免误判子页面
+    if (url.pathname === '/') {
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('text/html')) {
+        const html = await response.clone().text();
+        if (!html.includes(SW_CONTENT_MARKER)) {
+          console.warn(`[SW] 根路径 '/' 不包含 ${SW_CONTENT_MARKER}，标记域名过期并展示统一拦截页`);
+          await setDomainExpiredFlag();
+          return createOfflineResponse();
+        }
+      }
+    }
+
     return response;
   } catch (error) {
     clearTimeout(timeoutId);
@@ -257,7 +288,7 @@ async function handleAsset(req) {
   activeControllers.add(controller);
 
   try {
-    const res = await fetch(req, { signal: controller.signal });
+    const res = await fetch(req, { signal: controller.signal, cache: 'no-cache' });
     if (res.ok) {
       const type = res.headers.get('content-type') || '';
       if (!type.includes('text/html')) {
@@ -277,7 +308,7 @@ async function fetchAndCache(req, cache) {
   const controller = new AbortController();
   activeControllers.add(controller);
   try {
-    const res = await fetch(req, { signal: controller.signal });
+    const res = await fetch(req, { signal: controller.signal, cache: 'no-cache' });
     if (res.ok) {
       const type = res.headers.get('content-type') || '';
       if (!type.includes('text/html')) {
