@@ -99,10 +99,6 @@ func (s *Server) authenticateRequest(c *gin.Context) (string, bool) {
 
 func (s *Server) requireAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if len(s.salt) == 0 {
-			writeError(c, http.StatusServiceUnavailable, "AUTH_MISCONFIGURED", "authentication secret is not configured")
-			return
-		}
 		id, ok := s.authenticateRequest(c)
 		if !ok {
 			writeError(c, http.StatusUnauthorized, "UNAUTHORIZED", "valid session cookie or bearer token required")
@@ -129,11 +125,6 @@ func (s *Server) requireAdmin() gin.HandlerFunc {
 }
 
 func (s *Server) handleCreateSession(c *gin.Context) {
-	if len(s.salt) == 0 {
-		writeError(c, http.StatusServiceUnavailable, "AUTH_MISCONFIGURED", "authentication secret is not configured")
-		return
-	}
-
 	// Always generate the identity server-side; never accept user-supplied IDs.
 	buf := make([]byte, sessionIDLen)
 	if _, err := randomreader.Read(buf); err != nil {

@@ -23,7 +23,7 @@ v3 通过 `internal/service/moonchan/main.go` 自动挂载至 `/api/v3`，全部
 | :--- | :--- | :--- | :--- |
 | `SHIJIMA` | 是 | 空（不启动） | 服务监听地址（如 `127.25.5.18:8080`） |
 | `MARIADB` | 是 | 空 | MariaDB DSN |
-| `SALT` | 是 | 空 | HMAC-SHA256 会话签名密钥（未配置时鉴权接口返回 `503`） |
+| `SALT` | 否 | 空 | HMAC-SHA256 会话签名密钥，允许为空（空时以空密钥签名，与 v2 空 SALT 行为一致） |
 | `SHIJIMA_ADMIN_TOKEN` | 否 | 空 | 管理员接口密钥（`X-Admin-Token`），未配置时管理员接口返回 `503` |
 | `SHIJIMA_CORS_ORIGINS` | 否 | 空（同源） | 逗号分隔的允许跨域源白名单，如 `https://moonchan.xyz` |
 | `SHIJIMA_COOKIE_INSECURE` | 否 | `0` | 设为 `1` 时允许非 HTTPS 下发 Cookie（仅限本地开发） |
