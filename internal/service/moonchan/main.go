@@ -19,6 +19,7 @@ import (
 
 	"github.com/Hana-ame/api-pack/internal/service/kilo"
 	"github.com/Hana-ame/api-pack/internal/service/moonchan/bot"
+	moonchanv3 "github.com/Hana-ame/api-pack/internal/service/moonchan/v3"
 	"github.com/Hana-ame/api-pack/internal/service/opencode"
 	myfetch "github.com/Hana-ame/api-pack/pkg/fetch"
 	handler "github.com/Hana-ame/api-pack/pkg/ginutil/handler"
@@ -649,38 +650,88 @@ func preview(c *gin.Context) {
 
 }
 
+func parseCSVEnv(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
 func Run(addr string) error {
 	if addr == "" {
 		return nil
 	}
 
-	bot.SetDB(tools.Match(bot.NewDB(db)).Result())
+	if db != nil {
+		if botDB, err := bot.NewDB(db); err == nil {
+			bot.SetDB(botDB)
+		}
+	}
 
 	r := gin.Default()
 
-	r.Use(middleware.CORSMiddleware())
-	r.Use(middleware.ProxyMiddleware())
+	// V3 API: isolated from legacy CORS and open ProxyMiddleware.
+	var rawCoverDB *sql.DB
+	if coverDB != nil {
+		rawCoverDB = coverDB.DB()
+	}
+	cacheTTL := time.Duration(tools.Atoi(os.Getenv("SHIJIMA_V3_CACHE_TTL_MS"), 3000)) * time.Millisecond
+	v3Server := moonchanv3.New(moonchanv3.Config{
+		DB:                db,
+		CoverDB:           rawCoverDB,
+		Salt:              os.Getenv("SALT"),
+		AdminToken:        os.Getenv("SHIJIMA_ADMIN_TOKEN"),
+		AllowedOrigins:    parseCSVEnv("SHIJIMA_CORS_ORIGINS"),
+		InsecureCookie:    os.Getenv("SHIJIMA_COOKIE_INSECURE") == "1",
+		AllowLegacyCookie: os.Getenv("SHIJIMA_V3_LEGACY_COOKIE") != "0",
+		CacheTTL:          cacheTTL,
+		OAI: moonchanv3.OAIConfig{
+			DefaultEndpoint:    os.Getenv("SHIJIMA_OAI_DEFAULT_ENDPOINT"),
+			DefaultAPIKey:      os.Getenv("SHIJIMA_OAI_DEFAULT_KEY"),
+			DefaultModel:       os.Getenv("SHIJIMA_OAI_DEFAULT_MODEL"),
+			WhitelistEndpoints: parseCSVEnv("SHIJIMA_OAI_WHITELIST_ENDPOINTS"),
+			MaxConcurrent:      tools.Atoi(os.Getenv("SHIJIMA_OAI_MAX_CONCURRENT"), moonchanv3.DefaultOAIMaxConcurrent),
+			MaxQueue:           tools.Atoi(os.Getenv("SHIJIMA_OAI_MAX_QUEUE"), moonchanv3.DefaultOAIMaxQueue),
+			QueueTimeout:       time.Duration(tools.Atoi(os.Getenv("SHIJIMA_OAI_QUEUE_TIMEOUT_SEC"), 30)) * time.Second,
+			RPM:                tools.Atoi(os.Getenv("SHIJIMA_OAI_RPM"), moonchanv3.DefaultOAIRPM),
+			DailyLimit:         tools.Atoi(os.Getenv("SHIJIMA_OAI_DAILY_LIMIT"), moonchanv3.DefaultOAIDailyLimit),
+		},
+	})
+	v3Server.RegisterRoutes(r.Group("/api/v3"))
+
+	// Legacy V2 API: preserved in its own group for backward compatibility.
+	v2 := r.Group("")
+	v2.Use(middleware.CORSMiddleware())
+	v2.Use(middleware.ProxyMiddleware())
 	// 敏感版块（bid=46/48/103）对搜索引擎爬虫返回空数据，阻止收录
-	r.Use(middleware.BlockBotMiddleware())
+	v2.Use(middleware.BlockBotMiddleware())
 
-	// r.POST("/groq", handler.GroqHandler)
+	// v2.POST("/groq", handler.GroqHandler)
 
-	r.GET("/api/v2/", get)
-	// r.GET("/api/v2/preview/*path", preview)
-	r.GET("/api/v2/cookie", cookie)
-	r.POST("/api/v2/", checkID, post)
-	r.DELETE("/api/v2/", checkID, delete)
-	r.GET("/api/v2/reaction/:tid", checkID, GetReactionsHandlerAlt)
-	r.POST("/api/v2/reaction/:tid", checkID, SetReactionHandlerAlt /*, updateNewReaction*/)
-	r.GET("/api/v2/new_reactions", getNewReactions)
-	// r.GET("/api/v2/reactions", checkID, GetReactionsBatchHandler) // no longer used
-	r.GET("/api/v2/cover", getRandomRecordHandler)
-	r.GET("/api/v2/bilicover", getRandomRecordHandlerBili) // 为啥在这。不知道
-	r.POST("/api/v2/cover", checkID, addURLHandler)
-	r.GET("/api/v2/random", getRandomHandler)
-	r.POST("/api/v2/random", addRandomHandler)
-	r.GET("/api/v2/bot/:bot/:tid", bot.Handler)
-	r.POST("/api/v2/bot/:bot/:tid", func(c *gin.Context) {
+	v2.GET("/api/v2/", get)
+	// v2.GET("/api/v2/preview/*path", preview)
+	v2.GET("/api/v2/cookie", cookie)
+	v2.POST("/api/v2/", checkID, post)
+	v2.DELETE("/api/v2/", checkID, delete)
+	v2.GET("/api/v2/reaction/:tid", checkID, GetReactionsHandlerAlt)
+	v2.POST("/api/v2/reaction/:tid", checkID, SetReactionHandlerAlt /*, updateNewReaction*/)
+	v2.GET("/api/v2/new_reactions", getNewReactions)
+	// v2.GET("/api/v2/reactions", checkID, GetReactionsBatchHandler) // no longer used
+	v2.GET("/api/v2/cover", getRandomRecordHandler)
+	v2.GET("/api/v2/bilicover", getRandomRecordHandlerBili) // 为啥在这。不知道
+	v2.POST("/api/v2/cover", checkID, addURLHandler)
+	v2.GET("/api/v2/random", getRandomHandler)
+	v2.POST("/api/v2/random", addRandomHandler)
+	v2.GET("/api/v2/bot/:bot/:tid", bot.Handler)
+	v2.POST("/api/v2/bot/:bot/:tid", func(c *gin.Context) {
 		tid := tools.Atoi(c.Param("tid"), 0)
 		thread, err := getThreadByNo(tid)
 		if err != nil {

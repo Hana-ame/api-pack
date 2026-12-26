@@ -19,14 +19,16 @@ func Handler(c *gin.Context) {
 	query := c.Query("q")
 
 	if !strings.HasPrefix(bot, "@") {
-		c.JSON(http.StatusBadRequest, gin.H{
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
 			"error": "bot name : " + bot,
 		})
+		return
 	}
 	if tid == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
 			"error": "tid :" + c.Param("tid"),
 		})
+		return
 	}
 
 	switch c.Request.Method {
@@ -191,14 +193,14 @@ func randomResponse(tid int64, query string) ([]byte, string, error) {
 	t := tools.Atoi(arr[0], 0)
 	d := tools.Atoi(arr[1], 1)
 
-	if t > 100 {
-		bodyJSON, err := json.Marshal(gin.H{
+	if t <= 0 || t > 100 || d <= 0 {
+		bodyJSON, _ := json.Marshal(gin.H{
 			"@type": "error",
 			"error": "query not valid",
 			"query": query,
 			"tid":   tid,
 		})
-		return bodyJSON, "failed", err
+		return bodyJSON, "failed", fmt.Errorf("dice query out of range: %s", query)
 	}
 
 	sum := 0

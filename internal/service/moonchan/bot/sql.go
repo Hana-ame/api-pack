@@ -123,14 +123,26 @@ func (b *BotDB) InsertOrUpdate(tid int64, bot string, query string, status strin
 }
 
 func DB() *sql.DB {
+	if _db == nil {
+		return nil
+	}
 	return _db.DB()
 }
 func GetRecord(tid int64, bot string, query string) (*Record, error) {
+	if _db == nil {
+		return nil, fmt.Errorf("bot database is not initialized")
+	}
 	return _db.GetRecord(tid, bot, query)
 }
 func GetRecordsByTID(tid int64) ([]Record, error) {
+	if _db == nil {
+		return nil, fmt.Errorf("bot database is not initialized")
+	}
 	return _db.GetRecordsByTID(tid)
 }
 func InsertOrUpdate(tid int64, bot string, query string, status string, response string) error {
-	return InsertOrUpdate(tid, bot, query, status, response)
+	if _db == nil {
+		return fmt.Errorf("bot database is not initialized")
+	}
+	return _db.InsertOrUpdate(tid, bot, query, status, response)
 }
